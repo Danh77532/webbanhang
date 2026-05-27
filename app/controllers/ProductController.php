@@ -20,12 +20,6 @@ class ProductController
         include 'app/views/product/list.php';
     }
 
-    public function list()
-    {
-        $products = $this->productModel->getProducts();
-        include 'app/views/product/list.php';
-    }
-
     public function show($id)
     {
         $product = $this->productModel->getProductById($id);
@@ -50,9 +44,10 @@ class ProductController
             $price = $_POST['price'] ?? '';
             $category_id = $_POST['category_id'] ?? null;
 
-            $image = "";
             if (isset($_FILES['image']) && $_FILES['image']['error'] == 0) {
                 $image = $this->uploadImage($_FILES['image']);
+            } else {
+                $image = "";
             }
 
             $result = $this->productModel->addProduct($name, $description, $price, $category_id, $image);
@@ -90,11 +85,10 @@ class ProductController
             if (isset($_FILES['image']) && $_FILES['image']['error'] == 0) {
                 $image = $this->uploadImage($_FILES['image']);
             } else {
-                $image = $_POST['existing_image'] ?? '';
+                $image = $_POST['existing_image'];
             }
 
             $edit = $this->productModel->updateProduct($id, $name, $description, $price, $category_id, $image);
-
             if ($edit) {
                 header('Location: /webbanhang/Product');
             } else {
@@ -110,6 +104,36 @@ class ProductController
         } else {
             echo "Đã xảy ra lỗi khi xóa sản phẩm.";
         }
+    }
+
+    private function uploadImage($file)
+    {
+        $target_dir = "uploads/";
+        if (!is_dir($target_dir)) {
+            mkdir($target_dir, 0777, true);
+        }
+
+        $target_file = $target_dir . basename($file["name"]);
+        $imageFileType = strtolower(pathinfo($target_file, PATHINFO_EXTENSION));
+
+        $check = getimagesize($file["tmp_name"]);
+        if ($check === false) {
+            throw new Exception("File không phải là hình ảnh.");
+        }
+
+        if ($file["size"] > 10 * 1024 * 1024) {
+            throw new Exception("Hình ảnh có kích thước quá lớn.");
+        }
+
+        if ($imageFileType != "jpg" && $imageFileType != "png" && $imageFileType != "jpeg" && $imageFileType != "gif") {
+            throw new Exception("Chỉ cho phép các định dạng JPG, JPEG, PNG và GIF.");
+        }
+
+        if (!move_uploaded_file($file["tmp_name"], $target_file)) {
+            throw new Exception("Có lỗi xảy ra khi tải lên hình ảnh.");
+        }
+
+        return $target_file;
     }
 
     public function addToCart($id)
@@ -138,35 +162,76 @@ class ProductController
         header('Location: /webbanhang/Product/cart');
     }
 
-    private function uploadImage($file)
+    public function cart()
     {
-        $target_dir = "uploads/";
+        $cart = isset($_SESSION['cart']) ? $_SESSION['cart'] : [];
+        include 'app/views/product/cart.php';
+    }
 
-        if (!is_dir($target_dir)) {
-            mkdir($target_dir, 0777, true);
+    public function checkout()
+    {
+        include 'app/views/product/checkout.php';
+    }
+
+    public function processCheckout()
+    {
+        if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+            $name = $_POST['name'];
+            $phone = $_POST['phone'];
+            $address = $_POST['address'];
+
+            if (!isset($_SESSION['cart']) || empty($_SESSION['cart'])) {
+                echo "Giỏ hàng trống.";
+                return;
+            }
+
+            $this->db->beginTransaction();
+            try {
+                $query = "INSERT INTO orders (name, phone, address) VALUES (:name, :phone, :address)";
+                $stmt = $this->db->prepare($query);
+                $stmt->bindParam(':name', $name);
+                $stmt->bindParam(':phone', $phone);
+                $stmt->bindParam(':address', $address);
+                $stmt->execute();
+                $order_id = $this->db->lastInsertId();
+
+                $cart = $_SESSION['cart'];
+                foreach ($cart as $product_id => $item) {
+                    $query = "INSERT INTO order_details (order_id, product_id, quantity, price) VALUES (:order_id, :product_id, :quantity, :price)";
+                    $stmt = $this->db->prepare($query);
+                    $stmt->bindParam(':order_id', $order_id);
+                    $stmt->bindParam(':product_id', $product_id);
+                    $stmt->bindParam(':quantity', $item['quantity']);
+                    $stmt->bindParam(':price', $item['price']);
+                    $stmt->execute();
+                }
+
+                unset($_SESSION['cart']);
+                $this->db->commit();
+                header('Location: /webbanhang/Product/oderConfirmation');
+            } catch (Exception $e) {
+                $this->db->rollBack();
+                echo "Đã xảy ra lỗi khi xử lý đơn hàng: " . $e->getMessage();
+            }
         }
-
-        $target_file = $target_dir . basename($file["name"]);
-        $imageFileType = strtolower(pathinfo($target_file, PATHINFO_EXTENSION));
-
-        $check = getimagesize($file["tmp_name"]);
-        if ($check === false) {
-            throw new Exception("File không phải là hình ảnh.");
+    }
+    public function removeFromCart($id) {
+        if (session_status() == PHP_SESSION_NONE) {
+            session_start();
         }
-
-        if ($file["size"] > 10 * 1024 * 1024) {
-            throw new Exception("Hình ảnh có kích thước quá lớn.");
+        
+        // Kiểm tra nếu sản phẩm có tồn tại trong giỏ hàng thì xóa bỏ
+        if (isset($_SESSION['cart'][$id])) {
+            unset($_SESSION['cart'][$id]);
         }
-
-        if ($imageFileType != "jpg" && $imageFileType != "png" && $imageFileType != "jpeg" && $imageFileType != "gif") {
-            throw new Exception("Chỉ cho phép các định dạng JPG, JPEG, PNG và GIF.");
-        }
-
-        if (!move_uploaded_file($file["tmp_name"], $target_file)) {
-            throw new Exception("Có lỗi xảy ra khi tải lên hình ảnh.");
-        }
-
-        return $target_file;
+        
+        // Xóa xong thì chuyển hướng quay lại trang giỏ hàng
+        header('Location: /webbanhang/Product/cart');
+        exit();
+    }
+    public function oderConfirmation()
+    {
+        include 'app/views/product/oderConfirmation.php';
     }
 }
 ?>

@@ -1,38 +1,25 @@
 <?php
 session_start();
 
-ini_set('display_errors', 1);
-ini_set('display_startup_errors', 1);
-error_reporting(E_ALL);
+require_once 'app/models/ProductModel.php';
 
-$url = isset($_GET['url']) ? $_GET['url'] : '';
+$url = $_GET['url'] ?? '';
 $url = rtrim($url, '/');
 $url = filter_var($url, FILTER_SANITIZE_URL);
-$params = explode('/', $url);
+$url = explode('/', $url);
 
-$controllerName = isset($params[0]) && !empty($params[0]) ? ucfirst($params[0]) . 'Controller' : 'ProductController';
-$action = isset($params[1]) && !empty($params[1]) ? $params[1] : 'index';
-$id = isset($params[2]) ? $params[2] : null;
+$controllerName = isset($url[0]) && $url[0] != '' ? ucfirst($url[0]) . 'Controller' : 'DefaultController';
+$action = isset($url[1]) && $url[1] != '' ? $url[1] : 'index';
 
-if ($action === 'list') {
-    $action = 'index';
+if (!file_exists('app/controllers/' . $controllerName . '.php')) {
+    die('Controller not found');
 }
 
-$controllerFile = "app/controllers/" . $controllerName . ".php";
+require_once 'app/controllers/' . $controllerName . '.php';
+$controller = new $controllerName();
 
-if (file_exists($controllerFile)) {
-    require_once $controllerFile;
-    $controller = new $controllerName();
-
-    if (method_exists($controller, $action)) {
-        if ($id !== null) {
-            $controller->$action($id);
-        } else {
-            $controller->$action();
-        }
-    } else {
-        echo "404 - Không tìm thấy hành động: " . htmlspecialchars($action);
-    }
-} else {
-    echo "404 - Không tìm thấy Controller: " . htmlspecialchars($controllerName);
+if (!method_exists($controller, $action)) {
+    die('Action not found');
 }
+
+call_user_func_array([$controller, $action], array_slice($url, 2));
